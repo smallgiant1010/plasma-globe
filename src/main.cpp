@@ -80,9 +80,9 @@ void mouse_callback(GLFWwindow *window, double xpos, double ypos);
 void scroll_callback(GLFWwindow *, double, double yOffset);
 
 // helper functions
-void renderObject(Shader *shader, Primitive *primitive);
-void renderFilaments(Shader *shader, FilamentSystem *filamentSystem);
-void renderContactSpots(Shader *shader, FilamentSystem *filamentSystem);
+void renderObject(Shader *shader, Primitive *primitive, float time);
+void renderFilaments(Shader *shader, FilamentSystem *filamentSystem, float time);
+void renderContactSpots(Shader *shader, FilamentSystem *filamentSystem, float time);
 void renderBlur(Shader *blurShader, Quad *screenQuad, bool &horizontal,
                 bool &first);
 void setupShaderMatrices(Shader *shader);
@@ -190,11 +190,7 @@ int main(void) {
     Quad screenQuad;
 
 		benchmark->startCPUClock();
-    FilamentSystem filamentSystem;
-    for (int i{}; i < 200; ++i) {
-      filamentSystem.createDetailedFilament(innerElectrode.getRadius(),
-                                            outerGlass.getRadius());
-    }
+    FilamentSystem filamentSystem(200, innerElectrode.getRadius(), outerGlass.getRadius());
     benchmark->endCPUClock();
     lastGeometryGeneration = benchmark->getGeometryGenerationTime();
 
@@ -207,16 +203,16 @@ int main(void) {
 
       // first pass to fill the frame buffer
       hdrBuffer->bindFBO();
-      renderObject(&innerSphereShader, &innerElectrode);
+      renderObject(&innerSphereShader, &innerElectrode, 0.0f);
 
 			benchmark->startCPUClock();
 			benchmark->startGPUClock();
-      renderFilaments(&filamentShader, &filamentSystem);
-      renderContactSpots(&coneShader, &filamentSystem);
+      renderFilaments(&filamentShader, &filamentSystem, currentFrame);
+      renderContactSpots(&coneShader, &filamentSystem, currentFrame);
 			benchmark->endCPUClock();
 			benchmark->endGPUClock();
 
-      renderObject(&outerSphereShader, &outerGlass);
+      renderObject(&outerSphereShader, &outerGlass, 0.0f);
       hdrBuffer->unbindFBO();
       glDisable(GL_DEPTH_TEST);
       glDisable(GL_BLEND);
@@ -233,7 +229,7 @@ int main(void) {
 
       // third pass to render the scene with hdr and bloom
       hdrBuffer->bindCBO(blur->getCBO()[!horizontal]);
-      renderObject(&hdrShader, &screenQuad);
+      renderObject(&hdrShader, &screenQuad, 0.0f);
 
       drawImgui();
       glfwSwapBuffers(window);
@@ -300,7 +296,7 @@ void scroll_callback(GLFWwindow *, double, double yOffset) {
   camera.ProcessScroll(yOffset);
 }
 
-void renderObject(Shader *shader, Primitive *primitive) {
+void renderObject(Shader *shader, Primitive *primitive, float time) {
   shader->use();
   Sphere *sphere = dynamic_cast<Sphere *>(primitive);
   if (sphere) {
@@ -311,20 +307,20 @@ void renderObject(Shader *shader, Primitive *primitive) {
       shader->setVec3("viewPos", camera.getPosition());
     }
   }
-  primitive->draw();
+  primitive->draw(time);
 }
 
-void renderFilaments(Shader *shader, FilamentSystem *filamentSystem) {
+void renderFilaments(Shader *shader, FilamentSystem *filamentSystem, float time) {
   shader->use();
   setupShaderMatrices(shader);
-  filamentSystem->drawFilaments();
+  filamentSystem->drawFilaments(time);
 }
 
-void renderContactSpots(Shader *shader, FilamentSystem *filamentSystem) {
+void renderContactSpots(Shader *shader, FilamentSystem *filamentSystem, float time) {
   shader->use();
   glDisable(GL_CULL_FACE);
   setupShaderMatrices(shader);
-  filamentSystem->drawContactSpots();
+  filamentSystem->drawContactSpots(time);
   glEnable(GL_CULL_FACE);
 }
 
@@ -340,7 +336,7 @@ void renderBlur(Shader *blurShader, Quad *screenQuad, bool &horizontal,
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D,
                   first ? hdrBuffer->getCBO()[1] : blur->getCBO()[!horizontal]);
-    renderObject(blurShader, screenQuad);
+    renderObject(blurShader, screenQuad, 0.0f);
     horizontal = !horizontal;
     if (first)
       first = false;

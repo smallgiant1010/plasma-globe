@@ -35,7 +35,7 @@ Sphere& Sphere::operator=(const Sphere& other) {
 	return *this;
 }
 
-void Sphere::draw() const {
+void Sphere::draw(float) {
 	glBindVertexArray(VAO);
 	glDrawElements(GL_TRIANGLES, indices.size(), GL_UNSIGNED_INT, (void *)0);
 	glBindVertexArray(0);

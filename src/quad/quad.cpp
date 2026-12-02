@@ -28,7 +28,7 @@ Quad &Quad::operator=(const Quad &other) {
   return *this;
 }
 
-void Quad::draw() const {
+void Quad::draw(float) {
   glBindVertexArray(VAO);
   glDrawElements(GL_TRIANGLES, indices.size(), GL_UNSIGNED_INT, (void *)0);
   glBindVertexArray(0);

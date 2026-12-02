@@ -7,12 +7,12 @@ public:
 	~Quad() override;
 	Quad(const Quad& other);
 	Quad& operator=(const Quad& other);
-	void draw() const override;
+	void draw(float) override;
 private:
 	unsigned int EBO;
 	std::vector<float> texCoords;
 	std::vector<unsigned int> indices;
 	void cleanup();
-	void setupVectors() override;
+  void setupVectors() override;
 	void setupObjects() override;
 };

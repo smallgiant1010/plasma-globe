@@ -1,19 +1,38 @@
+#define GLFW_INCLUDE_NONE
 #include "filamentSystem.hpp"
+#include "dataObjects/AnimationData.hpp"
+#include "dataObjects/BezierData.hpp"
+#include "dataObjects/ConeData.hpp"
 #include "glad/glad.h"
+#include <GLFW/glfw3.h>
 #include <cmath>
 
-FilamentSystem::FilamentSystem(float innerContactRadius, float outerContactRadius, float depth, unsigned int segments) {
-	this->innerContactRadius = innerContactRadius;
-	this->outerContactRadius = outerContactRadius;
+FilamentSystem::FilamentSystem(unsigned int numberOfFilaments,
+                               float innerRadius, float outerRadius,
+                               float innerContactRadius,
+                               float outerContactRadius, float depth,
+                               unsigned int segments) {
+  this->filamentCount = numberOfFilaments;
+  this->innerRadius = innerRadius;
+  this->outerRadius = outerRadius;
+  this->innerContactRadius = innerContactRadius;
+  this->outerContactRadius = outerContactRadius;
   this->depth = depth;
   this->segments = segments;
   setupObjects();
+  for (unsigned int i{}; i < numberOfFilaments; ++i) {
+    createDetailedFilament(innerRadius, outerRadius);
+  }
 }
 
 FilamentSystem::~FilamentSystem() { cleanup(); }
 
 FilamentSystem::FilamentSystem(const FilamentSystem &other) {
   this->segments = other.segments;
+  this->innerRadius = other.innerRadius;
+  this->outerRadius = other.outerRadius;
+  this->innerContactRadius = other.innerContactRadius;
+  this->outerContactRadius = other.outerContactRadius;
   this->depth = other.depth;
   this->generator = other.generator;
   setupObjects();
@@ -21,12 +40,14 @@ FilamentSystem::FilamentSystem(const FilamentSystem &other) {
     Filament *filament = detailedFilament.first.get();
     auto &cones = detailedFilament.second;
     std::unique_ptr<Filament> newFilament = std::make_unique<Filament>(
-        basis, new Filament::BezierData(*filament->getBezierData()),
-        filamentVAO);
+        basis, std::make_unique<BezierData>(*filament->getBezierData()),
+        filament->getAnimationData(), filamentVAO);
     std::unique_ptr<Cone> inner = std::make_unique<Cone>(
-        new Cone::ConeData(*cones.first->getConeData()), coneVAO);
+        std::make_unique<ConeData>(*cones.first->getConeData()),
+        cones.first->getAnimationData(), coneVAO);
     std::unique_ptr<Cone> outer = std::make_unique<Cone>(
-        new Cone::ConeData(*cones.second->getConeData()), coneVAO);
+        std::make_unique<ConeData>(*cones.second->getConeData()),
+        cones.second->getAnimationData(), coneVAO);
     this->detailedFilaments.emplace(
         std::move(newFilament),
         std::make_pair(std::move(inner), std::move(outer)));
@@ -39,6 +60,10 @@ FilamentSystem &FilamentSystem::operator=(const FilamentSystem &other) {
     detailedFilaments.clear();
     cleanup();
     this->segments = other.segments;
+    this->innerRadius = other.innerRadius;
+    this->outerRadius = other.outerRadius;
+    this->innerContactRadius = other.innerContactRadius;
+    this->outerContactRadius = other.outerContactRadius;
     this->depth = other.depth;
     this->generator = other.generator;
     setupObjects();
@@ -46,12 +71,14 @@ FilamentSystem &FilamentSystem::operator=(const FilamentSystem &other) {
       Filament *filament = detailedFilament.first.get();
       auto &cones = detailedFilament.second;
       std::unique_ptr<Filament> newFilament = std::make_unique<Filament>(
-          basis, new Filament::BezierData(*filament->getBezierData()),
-          filamentVAO);
+          basis, std::make_unique<BezierData>(*filament->getBezierData()),
+          filament->getAnimationData(), filamentVAO);
       std::unique_ptr<Cone> inner = std::make_unique<Cone>(
-          new Cone::ConeData(*cones.first->getConeData()), coneVAO);
+          std::make_unique<ConeData>(*cones.first->getConeData()),
+          cones.first->getAnimationData(), coneVAO);
       std::unique_ptr<Cone> outer = std::make_unique<Cone>(
-          new Cone::ConeData(*cones.second->getConeData()), coneVAO);
+          std::make_unique<ConeData>(*cones.second->getConeData()),
+          cones.second->getAnimationData(), coneVAO);
       this->detailedFilaments.emplace(
           std::move(newFilament),
           std::make_pair(std::move(inner), std::move(outer)));
@@ -61,20 +88,20 @@ FilamentSystem &FilamentSystem::operator=(const FilamentSystem &other) {
   return *this;
 }
 
-void FilamentSystem::drawFilaments() const {
+void FilamentSystem::drawFilaments(float time) const {
   glBindVertexArray(filamentVAO);
   for (auto &detailedFilament : detailedFilaments) {
-    detailedFilament.first->draw();
+    detailedFilament.first->draw(time);
   }
 
   glBindVertexArray(0);
 }
 
-void FilamentSystem::drawContactSpots() const {
+void FilamentSystem::drawContactSpots(float time) const {
   glBindVertexArray(coneVAO);
   for (auto &detailedFilament : detailedFilaments) {
-    detailedFilament.second.first->draw();
-    detailedFilament.second.second->draw();
+    detailedFilament.second.first->draw(time);
+    detailedFilament.second.second->draw(time);
   }
 
   glBindVertexArray(0);
@@ -82,14 +109,27 @@ void FilamentSystem::drawContactSpots() const {
 
 void FilamentSystem::createDetailedFilament(float innerRadius,
                                             float outerRadius) {
+  const float TWO_PI = 2.0f * std::acos(-1.0f);
+  float amplitudeU = randomFloat(0.8f, 1.0f);
+  float amplitudeV = randomFloat(0.8f, 1.0f);
+  float frequencyU = randomFloat(1.5f, 1.8f);
+  float frequencyV = randomFloat(1.5f, 1.8f);
+  float phaseU = randomFloat(0.0f, TWO_PI);
+  float phaseV = randomFloat(0.0f, TWO_PI);
+  std::shared_ptr<AnimationData> animationData =
+      std::make_shared<AnimationData>(
+          AnimationData{amplitudeU, amplitudeV, frequencyU, frequencyV, phaseU,
+                        phaseV, innerRadius, outerRadius});
   std::pair<glm::vec3, glm::vec3> points =
       randomSpherePoints(innerRadius, outerRadius);
   std::unique_ptr<Filament> newFilament =
-      addFilament(points.first, points.second);
+      addFilament(points.first, points.second, animationData);
   std::unique_ptr<Cone> inner =
-      addContactSpot(points.first, -glm::normalize(points.first), innerContactRadius);
+      addContactSpot(points.first, -glm::normalize(points.first),
+                     innerRadius, innerContactRadius, animationData);
   std::unique_ptr<Cone> outer =
-      addContactSpot(points.second, glm::normalize(points.second), outerContactRadius);
+      addContactSpot(points.second, glm::normalize(points.second),
+                     outerRadius, outerContactRadius, animationData);
   detailedFilaments.emplace(std::move(newFilament),
                             std::make_pair(std::move(inner), std::move(outer)));
 }
@@ -105,8 +145,9 @@ void FilamentSystem::cleanup() {
   glDeleteVertexArrays(1, &coneVAO);
 }
 
-std::unique_ptr<Filament> FilamentSystem::addFilament(glm::vec3 p0,
-                                                      glm::vec3 p3) {
+std::unique_ptr<Filament>
+FilamentSystem::addFilament(glm::vec3 p0, glm::vec3 p3,
+                            std::shared_ptr<AnimationData> animationData) {
   // imaginary cylinder axis
   glm::vec3 axis = glm::normalize(p3 - p0);
   glm::vec3 reference = std::abs(axis.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f)
@@ -144,16 +185,18 @@ std::unique_ptr<Filament> FilamentSystem::addFilament(glm::vec3 p0,
     p2 = glm::normalize(p2) * (glm::length(p3) - 0.01f);
   }
 
-  // bezier data
-  Filament::BezierData *data =
-      new Filament::BezierData{p0, p1, p2, p3, segments};
-  return std::make_unique<Filament>(basis, data, filamentVAO);
+  return std::make_unique<Filament>(
+      basis, std::make_unique<BezierData>(BezierData{p0, p1, p2, p3, segments}),
+      animationData, filamentVAO);
 }
 
-std::unique_ptr<Cone> FilamentSystem::addContactSpot(glm::vec3 p, glm::vec3 d,
-                                                     float radius) {
-  Cone::ConeData *data = new Cone::ConeData{p, d, radius, depth};
-  return std::make_unique<Cone>(data, coneVAO);
+std::unique_ptr<Cone>
+FilamentSystem::addContactSpot(glm::vec3 p, glm::vec3 d, float sphereRadius,
+                               float contactRadius,
+                               std::shared_ptr<AnimationData> animationData) {
+  return std::make_unique<Cone>(std::make_unique<ConeData>(ConeData{
+                                    p, d, contactRadius, depth, sphereRadius}),
+                                animationData, coneVAO);
 }
 
 std::pair<glm::vec3, glm::vec3>
@@ -167,9 +210,9 @@ FilamentSystem::randomSpherePoints(float innerRadius, float outerRadius) {
                            innerRadius * xy * std::sin(phi), innerRadius * u);
   glm::vec3 p3 = p0 * (outerRadius / innerRadius);
 
-	// make the points a little inwards so the cones have space to render
-	p0 = glm::normalize(p0) * (innerRadius + depth);
-	p3 = glm::normalize(p3) * (outerRadius - depth);
+  // make the points a little inwards so the cones have space to render
+  p0 = glm::normalize(p0) * (innerRadius + depth);
+  p3 = glm::normalize(p3) * (outerRadius - depth);
 
   return {p0, p3};
 }

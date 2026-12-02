@@ -9,7 +9,7 @@ public:
   ~Sphere() override;
   Sphere(const Sphere &other);
   Sphere& operator=(const Sphere& other);
-  void draw() const override;
+  void draw(float) override;
   const std::string &getName() const { return sphereName; }
   float getRadius() const { return radius; }
 

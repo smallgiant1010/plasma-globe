@@ -4,7 +4,7 @@
 class Primitive {
 public:
 	virtual ~Primitive() = default;
-	virtual void draw() const = 0;
+	virtual void draw(float) = 0;
 protected:
 	unsigned int VAO = 0;
 	unsigned int VBO = 0;
