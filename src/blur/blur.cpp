@@ -54,3 +54,10 @@ void Blur::setupObjects() {
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glBindTexture(GL_TEXTURE_2D, 0);
 }
+
+void Blur::resize(int width, int height) {
+	screenWidth = width;
+	screenHeight = height;
+	cleanup();
+	setupObjects();
+}

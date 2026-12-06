@@ -10,18 +10,26 @@
 #include <imgui_impl_opengl3.h>
 #include <iostream>
 
+#include "benchmark/benchmark.hpp"
 #include "blur/blur.hpp"
 #include "camera/camera.hpp"
+#include "dataObjects/SystemConfiguration.hpp"
 #include "filamentSystem/filamentSystem.hpp"
 #include "hdr/hdr.hpp"
 #include "quad/quad.hpp"
 #include "shader/shader.hpp"
 #include "sphere/sphere.hpp"
-#include "benchmark/benchmark.hpp"
 
-// macros/aliases
-#define MAX_WIDTH 800
+// macros/constants
+#define MAX_WIDTH 1000
 #define MAX_HEIGHT 600
+#define MAX_FILAMENTS 300
+#define MIN_FILAMENTS 1
+#define MIN_THICKNESS 0.005
+#define MAX_THICKNESS 0.025
+#define MIN_FINGERS 1
+#define MAX_FINGERS 10
+const float TWO_PI = 2.0f * std::acos(-1.0f);
 
 // paths
 std::string innerSphereVertexShader =
@@ -40,6 +48,12 @@ std::string blurVertexShader = "assets/blur_glsl/blur.vert.glsl";
 std::string blurFragmentShader = "assets/blur_glsl/blur.frag.glsl";
 std::string coneVertexShader = "assets/cone_glsl/cone.vert.glsl";
 std::string coneFragmentShader = "assets/cone_glsl/cone.frag.glsl";
+std::string enhancedFilamentVertexShader =
+    "assets/enhanced_filament_glsl/enhanced_filament.vert.glsl";
+std::string enhancedFilamentFragmentShader =
+    "assets/enhanced_filament_glsl/enhanced_filament.frag.glsl";
+std::string enhancedFilamentGeometryShader =
+    "assets/enhanced_filament_glsl/enhanced_filament.geom.glsl";
 
 // configurable properties
 glm::vec3 glassColor(0.61f, 0.66f, 0.71f);
@@ -48,14 +62,33 @@ glm::vec3 innerSphereColor(0.0f);
 glm::vec3 baseReflectivity(0.04f);
 constexpr float shininess = 64.0f;
 const float PI = std::acos(-1.0f);
-constexpr float width = 0.005f;
-constexpr float filamentEmissionIntensity = 10.0f;
+constexpr float filamentEmissionIntensity = 5.0f;
 constexpr float contactEmissionIntensity = 4.0f;
-constexpr float filamentBloomStrength = 1.0f;
+constexpr float enhancedFilamentEmissionIntensity = 10.0f;
+constexpr float filamentBloomStrength = 5.0f;
 constexpr float contactBloomStrength = 3.0f;
+constexpr float enhancedFilamentBloomStrength = 10.0f;
 constexpr float weights[5] = {0.227027f, 0.1945946f, 0.1216216f, 0.054054f,
                               0.016216f};
 glm::vec3 pink(0.85, 0.02, 0.20);
+constexpr float enhancedAmplitude = 0.08f;
+constexpr float enhancedFrequency = 4.0f;
+constexpr float enhancedPhase = 0.0f;
+struct SystemConfiguration sysConfig{
+    200,    // filamentCount
+    0.005f, // filamentThickness
+    0.02f,  // inner contact Radius
+    0.05f,  // outer contact Radius
+    0.03f,  // depth
+    1.0f,   // maxAmp
+    0.8f,   // minAmp
+    1.8f,   // maxFreq
+    1.5f,   // minFreq
+    0.0f,   // maxPhase
+    TWO_PI, // minPhase
+    0.015f, // enhanced Filament thickness
+    0       // enhanced Filament Count
+};
 
 // global states
 float lastX = 400.0f;
@@ -66,6 +99,8 @@ bool wasPressed = false;
 float deltaTime{};
 float lastFrame{};
 float lastGeometryGeneration{};
+float lastEnhancedFilamentGeneration{};
+bool drawEnhancedFilaments = false;
 
 // global objects
 Camera camera(45.0f, (float)MAX_WIDTH / (float)MAX_HEIGHT, 0.1f, 100.0f);
@@ -81,10 +116,14 @@ void scroll_callback(GLFWwindow *, double, double yOffset);
 
 // helper functions
 void renderObject(Shader *shader, Primitive *primitive, float time);
-void renderFilaments(Shader *shader, FilamentSystem *filamentSystem, float time);
-void renderContactSpots(Shader *shader, FilamentSystem *filamentSystem, float time);
+void renderFilaments(Shader *shader, FilamentSystem *filamentSystem,
+                     float time);
+void renderContactSpots(Shader *shader, FilamentSystem *filamentSystem,
+                        float time);
 void renderBlur(Shader *blurShader, Quad *screenQuad, bool &horizontal,
                 bool &first);
+void renderEnhancedFilaments(Shader *shader, FilamentSystem *filamentSystem,
+                             float time);
 void setupShaderMatrices(Shader *shader);
 void drawImgui();
 
@@ -96,8 +135,8 @@ int main(void) {
 #ifdef __APPLE__
   glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
-	// allowing 4x MSAA
-	glfwWindowHint(GLFW_SAMPLES, 4);
+  // allowing 4x MSAA
+  glfwWindowHint(GLFW_SAMPLES, 4);
 
   GLFWwindow *window =
       glfwCreateWindow(MAX_WIDTH, MAX_HEIGHT, "Plasma Globe", NULL, NULL);
@@ -125,17 +164,17 @@ int main(void) {
   ImGui_ImplOpenGL3_Init();
 
   {
-  	// Enable MSAA
-  	glEnable(GL_MULTISAMPLE);
+    // Enable MSAA
+    glEnable(GL_MULTISAMPLE);
 
-		// Manipulating depth and blend
+    // Manipulating depth and blend
     glEnable(GL_DEPTH_TEST);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
     glFrontFace(GL_CCW);
 
-		benchmark = new Benchmark(0.5f);
+    benchmark = new Benchmark(0.5f);
     hdrBuffer = new HDRBuffer(0.5f, MAX_WIDTH, MAX_HEIGHT);
     blur = new Blur(3, MAX_WIDTH, MAX_HEIGHT);
 
@@ -163,7 +202,6 @@ int main(void) {
     filamentShader.setFloat("bloomStrength", filamentBloomStrength);
     filamentShader.setVec3("pink", pink);
     filamentShader.setFloat("PI", PI);
-    filamentShader.setFloat("width", width);
 
     Shader coneShader(coneVertexShader, coneFragmentShader);
     coneShader.use();
@@ -185,32 +223,60 @@ int main(void) {
     hdrShader.setInt("bloomBlur", 1);
     hdrShader.setFloat("exposure", hdrBuffer->getExposure());
 
+    Shader enhancedFilamentShader(enhancedFilamentVertexShader,
+                                  enhancedFilamentFragmentShader,
+                                  enhancedFilamentGeometryShader);
+    enhancedFilamentShader.use();
+    enhancedFilamentShader.setVec3("pink", pink);
+    enhancedFilamentShader.setFloat("emissionIntensity",
+                                    enhancedFilamentEmissionIntensity);
+    enhancedFilamentShader.setFloat("bloomStrength",
+                                    enhancedFilamentBloomStrength);
+    enhancedFilamentShader.setFloat("PI", PI);
+    enhancedFilamentShader.setFloat("amplitude", enhancedAmplitude);
+    enhancedFilamentShader.setFloat("frequency", enhancedFrequency);
+    enhancedFilamentShader.setFloat("phase", enhancedPhase);
+    enhancedFilamentShader.setFloat("width", sysConfig.enhancedFilamentWidth);
+
     Sphere outerGlass("outer", 1.0f, 48, 24);
     Sphere innerElectrode("inner", 0.2f, 48, 24);
     Quad screenQuad;
 
-		benchmark->startCPUClock();
-    FilamentSystem filamentSystem(200, innerElectrode.getRadius(), outerGlass.getRadius());
+    benchmark->startCPUClock();
+    FilamentSystem filamentSystem(&sysConfig, innerElectrode.getRadius(),
+                                  outerGlass.getRadius());
     benchmark->endCPUClock();
-    lastGeometryGeneration = benchmark->getGeometryGenerationTime();
+    lastGeometryGeneration = benchmark->getBasicCPUDuration();
 
     while (!glfwWindowShouldClose(window)) {
       float currentFrame = glfwGetTime();
       deltaTime = currentFrame - lastFrame;
       lastFrame = currentFrame;
-			benchmark->calculateDrawTime(currentFrame);
+
+      benchmark->startCPUClock();
+      benchmark->startGPUClock();
+      bool modification = filamentSystem.checkFilamentCount();
+      benchmark->endCPUClock();
+      benchmark->endGPUClock();
+      if (modification) {
+        lastGeometryGeneration = benchmark->getBasicCPUDuration();
+        lastEnhancedFilamentGeneration = benchmark->getBasicGPUDuration();
+      }
+
+      benchmark->calculateDrawTime(currentFrame);
       processInput(window);
 
       // first pass to fill the frame buffer
       hdrBuffer->bindFBO();
       renderObject(&innerSphereShader, &innerElectrode, 0.0f);
 
-			benchmark->startCPUClock();
-			benchmark->startGPUClock();
+      benchmark->startCPUClock();
+      benchmark->startGPUClock();
       renderFilaments(&filamentShader, &filamentSystem, currentFrame);
       renderContactSpots(&coneShader, &filamentSystem, currentFrame);
-			benchmark->endCPUClock();
-			benchmark->endGPUClock();
+      renderEnhancedFilaments(&enhancedFilamentShader, &filamentSystem, currentFrame);
+      benchmark->endCPUClock();
+      benchmark->endGPUClock();
 
       renderObject(&outerSphereShader, &outerGlass, 0.0f);
       hdrBuffer->unbindFBO();
@@ -268,10 +334,15 @@ void processInput(GLFWwindow *window) {
       firstMouseMovement = true;
   }
   wasPressed = isPressed;
+  drawEnhancedFilaments = glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS;
 }
 
 void framebuffer_size_callback(GLFWwindow *, int width, int height) {
   glViewport(0, 0, width, height);
+
+  camera.setAspectRatio(static_cast<float>(width) / static_cast<float>(height));
+  hdrBuffer->resize(width, height);
+  blur->resize(width, height);
 }
 
 void mouse_callback(GLFWwindow *window, double xpos, double ypos) {
@@ -310,17 +381,20 @@ void renderObject(Shader *shader, Primitive *primitive, float time) {
   primitive->draw(time);
 }
 
-void renderFilaments(Shader *shader, FilamentSystem *filamentSystem, float time) {
+void renderFilaments(Shader *shader, FilamentSystem *filamentSystem,
+                     float time) {
   shader->use();
   setupShaderMatrices(shader);
+  shader->setFloat("width", sysConfig.filamentThickness);
   filamentSystem->drawFilaments(time);
 }
 
-void renderContactSpots(Shader *shader, FilamentSystem *filamentSystem, float time) {
+void renderContactSpots(Shader *shader, FilamentSystem *filamentSystem,
+                        float time) {
   shader->use();
   glDisable(GL_CULL_FACE);
   setupShaderMatrices(shader);
-  filamentSystem->drawContactSpots(time);
+  filamentSystem->drawContactSpots(time, drawEnhancedFilaments);
   glEnable(GL_CULL_FACE);
 }
 
@@ -329,6 +403,9 @@ void renderBlur(Shader *blurShader, Quad *screenQuad, bool &horizontal,
   glDisable(GL_DEPTH_TEST);
   glDepthMask(GL_FALSE);
   glDisable(GL_BLEND);
+  int oldViewport[4];
+  glGetIntegerv(GL_VIEWPORT, oldViewport);
+  glViewport(0, 0, blur->getWidth(), blur->getHeight());
   blurShader->use();
   for (int i{}; i < blur->getAmount(); ++i) {
     glBindFramebuffer(GL_FRAMEBUFFER, blur->getFBO()[horizontal]);
@@ -342,9 +419,21 @@ void renderBlur(Shader *blurShader, Quad *screenQuad, bool &horizontal,
       first = false;
   }
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
   glEnable(GL_DEPTH_TEST);
   glDepthMask(GL_TRUE);
   glEnable(GL_BLEND);
+}
+
+void renderEnhancedFilaments(Shader *shader, FilamentSystem *filamentSystem,
+                             float time) {
+  if (drawEnhancedFilaments) {
+    shader->use();
+    setupShaderMatrices(shader);
+    shader->setFloat("t", time);
+    shader->setVec3("cameraPosition", camera.getPosition());
+    filamentSystem->drawEnhancedFilaments(time);
+  }
 }
 
 void setupShaderMatrices(Shader *shader) {
@@ -361,6 +450,15 @@ void drawImgui() {
   if (ImGui::Begin("Monitor")) {
     if (ImGui::BeginTabBar("Tabs")) {
       if (ImGui::BeginTabItem("Parameters")) {
+        ImGui::SliderInt("Number Of Filaments",
+                         reinterpret_cast<int *>(&sysConfig.filamentCount),
+                         MIN_FILAMENTS, MAX_FILAMENTS);
+        ImGui::SliderInt(
+            "Number Of Fingers",
+            reinterpret_cast<int *>(&sysConfig.enhancedFilamentCount),
+            MIN_FINGERS, MAX_FINGERS);
+        ImGui::SliderFloat("Filament Thickness", &sysConfig.filamentThickness,
+                           MIN_THICKNESS, MAX_THICKNESS);
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem("Performance")) {

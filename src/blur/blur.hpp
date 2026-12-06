@@ -9,6 +9,9 @@ public:
 	const unsigned int *getCBO() const { return pingPongCBO; }
 	const unsigned int *getFBO() const { return pingPongFBO; }
 	int getAmount() const { return amount; }
+	int getWidth() const { return screenWidth; }
+	int getHeight() const { return screenHeight; }
+	void resize(int width, int height);
 private:
 	int screenWidth;
 	int screenHeight;

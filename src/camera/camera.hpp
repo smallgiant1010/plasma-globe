@@ -1,5 +1,5 @@
 #pragma once
-#include "glm/glm.hpp"
+#include <glm/glm.hpp>
 
 enum struct DIRECTION { FORWARD, BACKWARD, LEFT, RIGHT };
 
@@ -13,6 +13,7 @@ public:
   void ProcessMouse(double xOffset, double yOffset);
   void ProcessKeyboard(DIRECTION mouseDirection, float deltaTime);
   void ProcessScroll(double yOffset);
+  void setAspectRatio(float aspectRatio) { this->aspectRatio = aspectRatio; }
 
 private:
   const float sensitivity = 0.1f;

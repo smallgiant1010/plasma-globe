@@ -35,7 +35,7 @@ void HDRBuffer::bindFBO() const {
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
   glBindFramebuffer(GL_FRAMEBUFFER, FBO);
-  glClearColor(0.05f, 0.08f, 0.08f, 1.0f);
+  glClearColor(0.01f, 0.01f, 0.01f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 }
 
@@ -90,4 +90,11 @@ void HDRBuffer::setupObjects() {
   if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
     std::cout << "ERROR::FRAMEBUFFER::INCOMPLETE" << std::endl;
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void HDRBuffer::resize(int width, int height) {
+	screenWidth = width;
+	screenHeight = height;
+	cleanup();
+	setupObjects();
 }

@@ -15,14 +15,16 @@ public:
 	void startGPUClock();
 	void endGPUClock();
 	void calculateDrawTime(float currentFrame);
-	float getGeometryGenerationTime();		
+	float getBasicCPUDuration();		
+	float getBasicGPUDuration();
 	float getCPUDrawTime() const { return cpuDrawTime; }	
 	float getGPUDrawTime() const { return gpuDrawTime; }	
 private:
 	unsigned int CPUSampleCount{};
 	unsigned int GPUSampleCount{};
 	GLuint timerQuery{};
-	float geometryGenerationTime{};
+	float basicCPUDuration{};
+	float basicGPUDuration{};
 	float cpuDrawTime{};
 	float gpuDrawTime{};
 	float lastBenchmarkUpdate{};

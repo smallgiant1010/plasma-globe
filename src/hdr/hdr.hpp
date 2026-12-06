@@ -14,7 +14,7 @@ public:
 	void unbindFBO() const;
 	void bindCBO(unsigned int pingPongBuffer) const;
 	const unsigned int* getCBO() const { return CBO; }
-
+	void resize(int width, int height);
 private:
 	unsigned int FBO; // framebuffer object
 	unsigned int CBO[2]; // first color buffer for frag color
