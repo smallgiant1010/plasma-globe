@@ -146,10 +146,10 @@ void FilamentSystem::createEnhancedFilament(float innerRadius,
           0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, innerRadius, outerRadius});
   std::unique_ptr<Cone> inner =
       addContactSpot(points.first, -glm::normalize(points.first), innerRadius,
-                     sysConfig->innerContactRadius, animationData);
+                     sysConfig->innerContactRadius * 1.5f, animationData);
   std::unique_ptr<Cone> outer =
       addContactSpot(points.second, glm::normalize(points.second), outerRadius,
-                     sysConfig->outerContactRadius, animationData);
+                     sysConfig->outerContactRadius * 1.5f, animationData);
   enhancedFilaments.emplace(std::move(newEnhancedFilament),
                             std::make_pair(std::move(inner), std::move(outer)));
 }

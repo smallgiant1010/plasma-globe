@@ -27,7 +27,7 @@
 #define MIN_FILAMENTS 1
 #define MIN_THICKNESS 0.005
 #define MAX_THICKNESS 0.025
-#define MIN_FINGERS 1
+#define MIN_FINGERS 0
 #define MAX_FINGERS 10
 const float TWO_PI = 2.0f * std::acos(-1.0f);
 
@@ -71,9 +71,11 @@ constexpr float enhancedFilamentBloomStrength = 10.0f;
 constexpr float weights[5] = {0.227027f, 0.1945946f, 0.1216216f, 0.054054f,
                               0.016216f};
 glm::vec3 pink(0.85, 0.02, 0.20);
-constexpr float enhancedAmplitude = 0.08f;
-constexpr float enhancedFrequency = 4.0f;
+constexpr float enhancedAmplitude = 0.1f;
+constexpr float enhancedFrequency = 1.5f;
 constexpr float enhancedPhase = 0.0f;
+constexpr float enhancedSpatialScale = 2.0f;
+constexpr float enhancedTemporalScale = 7.0f;
 struct SystemConfiguration sysConfig{
     200,    // filamentCount
     0.005f, // filamentThickness
@@ -86,7 +88,7 @@ struct SystemConfiguration sysConfig{
     1.5f,   // minFreq
     0.0f,   // maxPhase
     TWO_PI, // minPhase
-    0.015f, // enhanced Filament thickness
+    0.01f, // enhanced Filament thickness
     0       // enhanced Filament Count
 };
 
@@ -98,8 +100,7 @@ bool isLocked = false;
 bool wasPressed = false;
 float deltaTime{};
 float lastFrame{};
-float lastGeometryGeneration{};
-float lastEnhancedFilamentGeneration{};
+float lastFilamentUpdateTime{};
 bool drawEnhancedFilaments = false;
 
 // global objects
@@ -236,6 +237,8 @@ int main(void) {
     enhancedFilamentShader.setFloat("amplitude", enhancedAmplitude);
     enhancedFilamentShader.setFloat("frequency", enhancedFrequency);
     enhancedFilamentShader.setFloat("phase", enhancedPhase);
+    enhancedFilamentShader.setFloat("spatialScale", enhancedSpatialScale);
+    enhancedFilamentShader.setFloat("temporalScale", enhancedTemporalScale);
     enhancedFilamentShader.setFloat("width", sysConfig.enhancedFilamentWidth);
 
     Sphere outerGlass("outer", 1.0f, 48, 24);
@@ -245,26 +248,22 @@ int main(void) {
     benchmark->startCPUClock();
     FilamentSystem filamentSystem(&sysConfig, innerElectrode.getRadius(),
                                   outerGlass.getRadius());
-    benchmark->endCPUClock();
-    lastGeometryGeneration = benchmark->getBasicCPUDuration();
+    lastFilamentUpdateTime = benchmark->endCPUClock();
 
     while (!glfwWindowShouldClose(window)) {
       float currentFrame = glfwGetTime();
       deltaTime = currentFrame - lastFrame;
       lastFrame = currentFrame;
 
-      benchmark->startCPUClock();
-      benchmark->startGPUClock();
-      bool modification = filamentSystem.checkFilamentCount();
-      benchmark->endCPUClock();
-      benchmark->endGPUClock();
-      if (modification) {
-        lastGeometryGeneration = benchmark->getBasicCPUDuration();
-        lastEnhancedFilamentGeneration = benchmark->getBasicGPUDuration();
-      }
-
-      benchmark->calculateDrawTime(currentFrame);
+			benchmark->calculateDrawTime(currentFrame);
       processInput(window);
+
+			benchmark->startCPUClock();
+      bool modification = filamentSystem.checkFilamentCount();
+			float time = benchmark->endCPUClock();
+      if (modification) {
+        lastFilamentUpdateTime = time;
+      }
 
       // first pass to fill the frame buffer
       hdrBuffer->bindFBO();
@@ -464,8 +463,8 @@ void drawImgui() {
       if (ImGui::BeginTabItem("Performance")) {
         ImGui::Text("FPS: %.0f", ImGui::GetIO().Framerate);
         ImGui::Text("Frame Time: %.3f ms", 1000.0f / ImGui::GetIO().Framerate);
-        ImGui::Text("CPU Geometry Time: %.3f ms", lastGeometryGeneration);
-        ImGui::Text("CPU Draw Time: %.3f ms", benchmark->getCPUDrawTime());
+        ImGui::Text("Filament Generation Time: %.3f ms", lastFilamentUpdateTime);
+        ImGui::Text("CPU Draw Submission Time: %.3f ms", benchmark->getCPUDrawTime());
         ImGui::Text("GPU Draw Time: %.3f ms", benchmark->getGPUDrawTime());
         ImGui::EndTabItem();
       }

@@ -2,22 +2,22 @@
 
 Benchmark::Benchmark(float benchmarkInterval) {
   this->benchmarkInterval = benchmarkInterval;
-  glGenQueries(1, &timerQuery);
+  glGenQueries(QUERY_COUNT, timerQueries);
 }
 
-Benchmark::~Benchmark() { glDeleteQueries(1, &timerQuery); }
+Benchmark::~Benchmark() { glDeleteQueries(QUERY_COUNT, timerQueries); }
 
 Benchmark::Benchmark(const Benchmark &other) {
   clearAllStatistics();
   this->benchmarkInterval = other.benchmarkInterval;
-  glGenQueries(1, &timerQuery);
+  glGenQueries(QUERY_COUNT, timerQueries);
 }
 
 Benchmark &Benchmark::operator=(const Benchmark &other) {
   if (this != &other) {
     clearAllStatistics();
     this->benchmarkInterval = other.benchmarkInterval;
-    glGenQueries(1, &timerQuery);
+    glGenQueries(QUERY_COUNT, timerQueries);
   }
 
   return *this;
@@ -25,22 +25,26 @@ Benchmark &Benchmark::operator=(const Benchmark &other) {
 
 void Benchmark::startCPUClock() { start = Clock::now(); }
 
-void Benchmark::endCPUClock() {
+float Benchmark::endCPUClock() {
   end = Clock::now();
-  cpuSum += std::chrono::duration<double, std::milli>(end - start).count();
-  CPUSampleCount++;
+  float elapsed = std::chrono::duration<float, std::milli>(end - start).count();
+  cpuSum += elapsed;
+  ++CPUSampleCount;
+  return elapsed;
 }
 
-void Benchmark::startGPUClock() { glBeginQuery(GL_TIME_ELAPSED, timerQuery); }
+void Benchmark::startGPUClock() {
+  glBeginQuery(GL_TIME_ELAPSED, timerQueries[currentQuery]);
+}
 
 void Benchmark::endGPUClock() {
   glEndQuery(GL_TIME_ELAPSED);
-  glGetQueryObjectui64v(timerQuery, GL_QUERY_RESULT, &elapsedNanoSeconds);
-  gpuSum += elapsedNanoSeconds / 1'000'000.0;
-  GPUSampleCount++;
+  pendingQueries[currentQuery] = true;
+  advanceGPUQuery();
 }
 
 void Benchmark::calculateDrawTime(float currentFrame) {
+  collectGPUResults();
   if (currentFrame - lastBenchmarkUpdate >= benchmarkInterval) {
     if (CPUSampleCount > 0) {
       cpuDrawTime = cpuSum / CPUSampleCount;
@@ -56,22 +60,29 @@ void Benchmark::calculateDrawTime(float currentFrame) {
   }
 }
 
-float Benchmark::getBasicCPUDuration() {
-  basicCPUDuration =
-      std::chrono::duration<float, std::milli>(end - start).count();
-  return basicCPUDuration;
+void Benchmark::collectGPUResults() {
+  for (unsigned int i{}; i < QUERY_COUNT; ++i) {
+    GLuint available{};
+    glGetQueryObjectuiv(timerQueries[i], GL_QUERY_RESULT_AVAILABLE, &available);
+    if (!available)
+      continue;
+
+    glGetQueryObjectui64v(timerQueries[i], GL_QUERY_RESULT,
+                          &elapsedNanoSeconds);
+    gpuSum += elapsedNanoSeconds / 1'000'000.0;
+    ++GPUSampleCount;
+    pendingQueries[i] = false;
+  }
 }
 
-float Benchmark::getBasicGPUDuration() {
-  glGetQueryObjectui64v(timerQuery, GL_QUERY_RESULT, &elapsedNanoSeconds);
-  basicGPUDuration = elapsedNanoSeconds / 1'000'000.0;
-  return basicGPUDuration;
+void Benchmark::advanceGPUQuery() {
+  while (pendingQueries[currentQuery])
+    currentQuery = (currentQuery + 1) % QUERY_COUNT;
 }
 
 void Benchmark::clearAllStatistics() {
   CPUSampleCount = GPUSampleCount = 0;
-  basicGPUDuration = basicCPUDuration = cpuDrawTime = gpuDrawTime = lastBenchmarkUpdate =
-      0.0f;
+  cpuDrawTime = gpuDrawTime = lastBenchmarkUpdate = 0.0f;
   cpuSum = gpuSum = 0.0;
   elapsedNanoSeconds = {};
   start = {};
