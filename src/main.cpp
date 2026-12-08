@@ -5,10 +5,12 @@
 #include <glad/glad.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/constants.hpp>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 #include <iostream>
+#include <utility>
 
 #include "benchmark/benchmark.hpp"
 #include "blur/blur.hpp"
@@ -29,6 +31,7 @@
 #define MAX_THICKNESS 0.025
 #define MIN_FINGERS 0
 #define MAX_FINGERS 10
+#define TABLE_SIZE 256
 const float TWO_PI = 2.0f * std::acos(-1.0f);
 
 // paths
@@ -75,7 +78,7 @@ constexpr float enhancedAmplitude = 0.1f;
 constexpr float enhancedFrequency = 1.5f;
 constexpr float enhancedPhase = 0.0f;
 constexpr float enhancedSpatialScale = 2.0f;
-constexpr float enhancedTemporalScale = 7.0f;
+constexpr float enhancedTemporalScale = 15.0f;
 struct SystemConfiguration sysConfig{
     200,    // filamentCount
     0.005f, // filamentThickness
@@ -88,9 +91,10 @@ struct SystemConfiguration sysConfig{
     1.5f,   // minFreq
     0.0f,   // maxPhase
     TWO_PI, // minPhase
-    0.01f, // enhanced Filament thickness
+    0.01f,  // enhanced Filament thickness
     0       // enhanced Filament Count
 };
+static constexpr int mode = 2; // 0 for wave, 1 for value, 2 for perlin
 
 // global states
 float lastX = 400.0f;
@@ -108,6 +112,10 @@ Camera camera(45.0f, (float)MAX_WIDTH / (float)MAX_HEIGHT, 0.1f, 100.0f);
 Benchmark *benchmark;
 HDRBuffer *hdrBuffer;
 Blur *blur;
+unsigned int bindingPoint{};
+unsigned int UBO;
+glm::vec4 gradients[TABLE_SIZE]{};
+glm::ivec4 permutationTable[TABLE_SIZE / 2]{};
 
 // glfw related
 void processInput(GLFWwindow *window);
@@ -127,6 +135,8 @@ void renderEnhancedFilaments(Shader *shader, FilamentSystem *filamentSystem,
                              float time);
 void setupShaderMatrices(Shader *shader);
 void drawImgui();
+void setupUBO();
+void bindUBO(Shader *shader);
 
 int main(void) {
   glfwInit();
@@ -240,6 +250,9 @@ int main(void) {
     enhancedFilamentShader.setFloat("spatialScale", enhancedSpatialScale);
     enhancedFilamentShader.setFloat("temporalScale", enhancedTemporalScale);
     enhancedFilamentShader.setFloat("width", sysConfig.enhancedFilamentWidth);
+    enhancedFilamentShader.setInt("mode", mode);
+    setupUBO();
+    bindUBO(&enhancedFilamentShader);
 
     Sphere outerGlass("outer", 1.0f, 48, 24);
     Sphere innerElectrode("inner", 0.2f, 48, 24);
@@ -255,12 +268,12 @@ int main(void) {
       deltaTime = currentFrame - lastFrame;
       lastFrame = currentFrame;
 
-			benchmark->calculateDrawTime(currentFrame);
+      benchmark->calculateDrawTime(currentFrame);
       processInput(window);
 
-			benchmark->startCPUClock();
+      benchmark->startCPUClock();
       bool modification = filamentSystem.checkFilamentCount();
-			float time = benchmark->endCPUClock();
+      float time = benchmark->endCPUClock();
       if (modification) {
         lastFilamentUpdateTime = time;
       }
@@ -273,7 +286,8 @@ int main(void) {
       benchmark->startGPUClock();
       renderFilaments(&filamentShader, &filamentSystem, currentFrame);
       renderContactSpots(&coneShader, &filamentSystem, currentFrame);
-      renderEnhancedFilaments(&enhancedFilamentShader, &filamentSystem, currentFrame);
+      renderEnhancedFilaments(&enhancedFilamentShader, &filamentSystem,
+                              currentFrame);
       benchmark->endCPUClock();
       benchmark->endGPUClock();
 
@@ -304,6 +318,7 @@ int main(void) {
   delete benchmark;
   delete hdrBuffer;
   delete blur;
+  glDeleteBuffers(1, &UBO);
 
   ImGui_ImplOpenGL3_Shutdown();
   ImGui_ImplGlfw_Shutdown();
@@ -463,8 +478,10 @@ void drawImgui() {
       if (ImGui::BeginTabItem("Performance")) {
         ImGui::Text("FPS: %.0f", ImGui::GetIO().Framerate);
         ImGui::Text("Frame Time: %.3f ms", 1000.0f / ImGui::GetIO().Framerate);
-        ImGui::Text("Filament Generation Time: %.3f ms", lastFilamentUpdateTime);
-        ImGui::Text("CPU Draw Submission Time: %.3f ms", benchmark->getCPUDrawTime());
+        ImGui::Text("Filament Generation Time: %.3f ms",
+                    lastFilamentUpdateTime);
+        ImGui::Text("CPU Draw Submission Time: %.3f ms",
+                    benchmark->getCPUDrawTime());
         ImGui::Text("GPU Draw Time: %.3f ms", benchmark->getGPUDrawTime());
         ImGui::EndTabItem();
       }
@@ -475,4 +492,53 @@ void drawImgui() {
   ImGui::End();
   ImGui::Render();
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+}
+
+void setupUBO() {
+  glGenBuffers(1, &UBO);
+  glBindBuffer(GL_UNIFORM_BUFFER, UBO);
+  glBufferData(GL_UNIFORM_BUFFER, sizeof(gradients) + sizeof(permutationTable),
+               NULL, GL_STATIC_DRAW);
+  glBindBuffer(GL_UNIFORM_BUFFER, 0);
+
+  auto PRN = [](float x) -> float {
+    return glm::fract(std::sin(x) * 43758.5453123f);
+  };
+
+  auto getPermutation = [&](int idx) -> int & {
+    int group = idx / 4;
+    int component = idx % 4;
+    return permutationTable[group][component];
+  };
+
+  // Generate random unit gradients
+  for (int i = 0; i < TABLE_SIZE; ++i) {
+    float angle = PRN(static_cast<float>(i)) * 2.0f * glm::pi<float>();
+    gradients[i] = glm::vec4(std::cos(angle), std::sin(angle), 0.0f, 0.0f);
+    getPermutation(i) = i;
+  }
+
+  // Fisher-Yates shuffle
+  for (int i = TABLE_SIZE - 1; i > 0; --i) {
+    int randomIndex =
+        static_cast<int>(PRN(static_cast<float>(i) + 200.0f) * (i + 1));
+    std::swap(getPermutation(i), getPermutation(randomIndex));
+  }
+
+  // Duplicate permutation table
+  for (int i = 0; i < TABLE_SIZE; ++i) {
+    getPermutation(TABLE_SIZE + i) = getPermutation(i);
+  }
+}
+
+void bindUBO(Shader *shader) {
+  unsigned int index =
+      glGetUniformBlockIndex(shader->shaderID, "PerlinNoiseData");
+  glUniformBlockBinding(shader->shaderID, index, bindingPoint);
+  glBindBufferBase(GL_UNIFORM_BUFFER, bindingPoint, UBO);
+  glBindBuffer(GL_UNIFORM_BUFFER, UBO);
+  glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(gradients), gradients);
+  glBufferSubData(GL_UNIFORM_BUFFER, sizeof(gradients),
+                  sizeof(permutationTable), permutationTable);
+  glBindBuffer(GL_UNIFORM_BUFFER, 0);
 }
